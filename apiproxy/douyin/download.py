@@ -8,13 +8,21 @@ import time
 import requests
 from tqdm import tqdm
 from concurrent.futures import ThreadPoolExecutor, wait, ALL_COMPLETED
-from typing import List, Optional
+from typing import List, Optional, Set
 from pathlib import Path
+
 # import asyncio  # 暂时注释掉
 # import aiohttp  # 暂时注释掉
 import logging
 from rich.console import Console
-from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn, TimeRemainingColumn
+from rich.progress import (
+    Progress,
+    SpinnerColumn,
+    TextColumn,
+    BarColumn,
+    TaskProgressColumn,
+    TimeRemainingColumn,
+)
 from rich.panel import Panel
 from rich.text import Text
 from rich import print as rprint
@@ -25,8 +33,17 @@ from apiproxy.common import utils
 logger = logging.getLogger("douyin_downloader")
 console = Console()
 
+
 class Download(object):
-    def __init__(self, thread=5, music=True, cover=True, avatar=True, resjson=True, folderstyle=True):
+    def __init__(
+        self,
+        thread=5,
+        music=True,
+        cover=True,
+        avatar=True,
+        resjson=True,
+        folderstyle=True,
+    ):
         self.thread = thread
         self.music = music
         self.cover = cover
@@ -40,7 +57,7 @@ class Download(object):
             BarColumn(),
             TaskProgressColumn(),
             TimeRemainingColumn(),
-            transient=True  # 添加这个参数，进度条完成后自动消失
+            transient=False,
         )
         self.retry_times = 3
         self.chunk_size = 8192
@@ -51,29 +68,133 @@ class Download(object):
         if path.exists():
             self.console.print(f"[cyan]⏭️  跳过已存在: {desc}[/]")
             return True
-            
+
         # 使用新的断点续传下载方法替换原有的下载逻辑
         return self.download_with_resume(url, path, desc)
 
-    def _download_media_files(self, aweme: dict, path: Path, name: str, desc: str) -> None:
+    def _build_file_name(self, aweme: dict) -> str:
+        return f"{aweme['create_time']}_{utils.replaceStr(aweme['desc'])}"
+
+    def _target_paths(self, save_path: Path, aweme: dict):
+        save_path = Path(save_path)
+        file_name = self._build_file_name(aweme)
+        aweme_path = save_path / file_name if self.folderstyle else save_path
+        json_path = aweme_path / f"{file_name}_result.json"
+        return file_name, aweme_path, json_path
+
+    def _sort_newest_first(self, awemeList: List[dict]) -> List[dict]:
+        return sorted(
+            awemeList, key=lambda aweme: aweme.get("create_time", ""), reverse=True
+        )
+
+    def _pending_awemes(self, awemeList: List[dict], save_path: Path) -> List[dict]:
+        pending = []
+        for aweme in self._sort_newest_first(awemeList):
+            _, aweme_path, json_path = self._target_paths(save_path, aweme)
+            if not self.is_aweme_complete(aweme, aweme_path, json_path):
+                pending.append(aweme)
+        return pending
+
+    def _has_url(self, data: dict, *keys) -> bool:
+        current = data
+        for key in keys:
+            if not isinstance(current, dict):
+                return False
+            current = current.get(key, {})
+        if isinstance(current, list):
+            return bool(current and current[0])
+        return bool(current)
+
+    def expected_files(
+        self, aweme: dict, aweme_path: Path, json_path: Optional[Path] = None
+    ) -> List[Path]:
+        """返回一个作品在当前配置下应该存在的本地文件。"""
+        name = self._build_file_name(aweme)
+        files = []
+
+        if self.resjson:
+            files.append(json_path or aweme_path / f"{name}_result.json")
+
+        if aweme["awemeType"] == 0 and self._has_url(
+            aweme, "video", "play_addr", "url_list"
+        ):
+            files.append(aweme_path / f"{name}_video.mp4")
+        elif aweme["awemeType"] == 1:
+            for i, image in enumerate(aweme.get("images", [])):
+                if self._has_url(image, "url_list"):
+                    files.append(aweme_path / f"{name}_image_{i}.jpeg")
+
+        if self.music and self._has_url(aweme, "music", "play_url", "url_list"):
+            music_name = utils.replaceStr(aweme["music"]["title"])
+            files.append(aweme_path / f"{name}_music_{music_name}.mp3")
+
+        if (
+            self.cover
+            and aweme["awemeType"] == 0
+            and self._has_url(aweme, "video", "cover", "url_list")
+        ):
+            files.append(aweme_path / f"{name}_cover.jpeg")
+
+        if self.avatar and self._has_url(aweme, "author", "avatar", "url_list"):
+            files.append(aweme_path / f"{name}_avatar.jpeg")
+
+        return files
+
+    def is_aweme_complete(
+        self, aweme: dict, aweme_path: Path, json_path: Optional[Path] = None
+    ) -> bool:
+        return all(
+            path.exists() and path.stat().st_size > 0
+            for path in self.expected_files(aweme, aweme_path, json_path)
+        )
+
+    def complete_aweme_ids(self, savePath: Path) -> Set[str]:
+        """从本地结果 JSON 中找出已经完整下载的作品 ID。"""
+        complete_ids = set()
+        for json_path in Path(savePath).glob("**/*_result.json"):
+            try:
+                with open(json_path, "r", encoding="utf-8") as f:
+                    aweme = json.load(f)
+                aweme_id = aweme.get("aweme_id")
+                if aweme_id and self.is_aweme_complete(
+                    aweme, json_path.parent, json_path
+                ):
+                    complete_ids.add(str(aweme_id))
+            except Exception as e:
+                logger.warning(f"检查本地作品完整性失败: {json_path}, 错误: {str(e)}")
+        return complete_ids
+
+    def _download_media_files(
+        self, aweme: dict, path: Path, name: str, desc: str
+    ) -> None:
         """下载所有媒体文件"""
         try:
             # 下载视频或图集
             if aweme["awemeType"] == 0:  # 视频
                 video_path = path / f"{name}_video.mp4"
-                if url := aweme.get("video", {}).get("play_addr", {}).get("url_list", [None])[0]:
+                if (
+                    url := aweme.get("video", {})
+                    .get("play_addr", {})
+                    .get("url_list", [None])[0]
+                ):
                     if not self._download_media(url, video_path, f"[视频]{desc}"):
                         raise Exception("视频下载失败")
-                    
+
             elif aweme["awemeType"] == 1:  # 图集
                 for i, image in enumerate(aweme.get("images", [])):
                     if url := image.get("url_list", [None])[0]:
                         image_path = path / f"{name}_image_{i}.jpeg"
-                        if not self._download_media(url, image_path, f"[图集{i+1}]{desc}"):
+                        if not self._download_media(
+                            url, image_path, f"[图集{i+1}]{desc}"
+                        ):
                             raise Exception(f"图片{i+1}下载失败")
 
             # 下载音乐
-            if self.music and (url := aweme.get("music", {}).get("play_url", {}).get("url_list", [None])[0]):
+            if self.music and (
+                url := aweme.get("music", {})
+                .get("play_url", {})
+                .get("url_list", [None])[0]
+            ):
                 music_name = utils.replaceStr(aweme["music"]["title"])
                 music_path = path / f"{name}_music_{music_name}.mp3"
                 if not self._download_media(url, music_path, f"[音乐]{desc}"):
@@ -81,18 +202,26 @@ class Download(object):
 
             # 下载封面
             if self.cover and aweme["awemeType"] == 0:
-                if url := aweme.get("video", {}).get("cover", {}).get("url_list", [None])[0]:
+                if (
+                    url := aweme.get("video", {})
+                    .get("cover", {})
+                    .get("url_list", [None])[0]
+                ):
                     cover_path = path / f"{name}_cover.jpeg"
                     if not self._download_media(url, cover_path, f"[封面]{desc}"):
                         self.console.print(f"[yellow]⚠️  封面下载失败: {desc}[/]")
 
             # 下载头像
             if self.avatar:
-                if url := aweme.get("author", {}).get("avatar", {}).get("url_list", [None])[0]:
+                if (
+                    url := aweme.get("author", {})
+                    .get("avatar", {})
+                    .get("url_list", [None])[0]
+                ):
                     avatar_path = path / f"{name}_avatar.jpeg"
                     if not self._download_media(url, avatar_path, f"[头像]{desc}"):
                         self.console.print(f"[yellow]⚠️  头像下载失败: {desc}[/]")
-                    
+
         except Exception as e:
             raise Exception(f"下载失败: {str(e)}")
 
@@ -101,32 +230,31 @@ class Download(object):
         if not awemeDict:
             logger.warning("无效的作品数据")
             return
-            
+
         try:
             # 创建保存目录
             save_path = Path(savePath)
             save_path.mkdir(parents=True, exist_ok=True)
-            
+
             # 构建文件名
-            file_name = f"{awemeDict['create_time']}_{utils.replaceStr(awemeDict['desc'])}"
-            aweme_path = save_path / file_name if self.folderstyle else save_path
+            file_name, aweme_path, _ = self._target_paths(save_path, awemeDict)
             aweme_path.mkdir(exist_ok=True)
-            
+
             # 保存JSON数据
             if self.resjson:
                 self._save_json(aweme_path / f"{file_name}_result.json", awemeDict)
-                
+
             # 下载媒体文件
             desc = file_name[:30]
             self._download_media_files(awemeDict, aweme_path, file_name, desc)
-                
+
         except Exception as e:
             logger.error(f"处理作品时出错: {str(e)}")
 
     def _save_json(self, path: Path, data: dict) -> None:
         """保存JSON数据"""
         try:
-            with open(path, "w", encoding='utf-8') as f:
+            with open(path, "w", encoding="utf-8") as f:
                 json.dump(data, ensure_ascii=False, indent=2, fp=f)
         except Exception as e:
             logger.error(f"保存JSON失败: {path}, 错误: {str(e)}")
@@ -138,30 +266,36 @@ class Download(object):
 
         save_path = Path(savePath)
         save_path.mkdir(parents=True, exist_ok=True)
+        awemeList = self._pending_awemes(awemeList, save_path)
+
+        if not awemeList:
+            self.console.print("[green]✅ 本地文件已完整，无需下载[/]")
+            return
 
         start_time = time.time()
         total_count = len(awemeList)
         success_count = 0
-        
+
         # 显示下载信息面板
-        self.console.print(Panel(
-            Text.assemble(
-                ("下载配置\n", "bold cyan"),
-                (f"总数: {total_count} 个作品\n", "cyan"),
-                (f"线程: {self.thread}\n", "cyan"),
-                (f"保存路径: {save_path}\n", "cyan"),
-            ),
-            title="抖音下载器",
-            border_style="cyan"
-        ))
+        self.console.print(
+            Panel(
+                Text.assemble(
+                    ("下载配置\n", "bold cyan"),
+                    (f"总数: {total_count} 个作品\n", "cyan"),
+                    (f"线程: {self.thread}\n", "cyan"),
+                    (f"保存路径: {save_path}\n", "cyan"),
+                ),
+                title="抖音下载器",
+                border_style="cyan",
+            )
+        )
 
         with self.progress:
-            download_task = self.progress.add_task(
-                "[cyan]📥 批量下载进度", 
-                total=total_count
-            )
-            
-            for aweme in awemeList:
+            download_task = self.progress.add_task("[cyan]📥 下载进度", total=total_count)
+
+            for idx, aweme in enumerate(awemeList, 1):
+                desc = utils.replaceStr(aweme.get("desc", ""))[:20]
+                self.console.print(f"[cyan][{idx}/{total_count}][/] {desc}")
                 try:
                     self.awemeDownload(awemeDict=aweme, savePath=save_path)
                     success_count += 1
@@ -174,46 +308,53 @@ class Download(object):
         duration = end_time - start_time
         minutes = int(duration // 60)
         seconds = int(duration % 60)
-        
-        self.console.print(Panel(
-            Text.assemble(
-                ("下载完成\n", "bold green"),
-                (f"成功: {success_count}/{total_count}\n", "green"),
-                (f"用时: {minutes}分{seconds}秒\n", "green"),
-                (f"保存位置: {save_path}\n", "green"),
-            ),
-            title="下载统计",
-            border_style="green"
-        ))
+
+        self.console.print(
+            Panel(
+                Text.assemble(
+                    ("下载完成\n", "bold green"),
+                    (f"成功: {success_count}/{total_count}\n", "green"),
+                    (f"用时: {minutes}分{seconds}秒\n", "green"),
+                    (f"保存位置: {save_path}\n", "green"),
+                ),
+                title="下载统计",
+                border_style="green",
+            )
+        )
 
     def download_with_resume(self, url: str, filepath: Path, desc: str) -> bool:
         """支持断点续传的下载方法"""
         file_size = filepath.stat().st_size if filepath.exists() else 0
-        headers = {'Range': f'bytes={file_size}-'} if file_size > 0 else {}
-        
+        headers = {"Range": f"bytes={file_size}-"} if file_size > 0 else {}
+
         for attempt in range(self.retry_times):
             try:
-                response = requests.get(url, headers={**douyin_headers, **headers}, 
-                                     stream=True, timeout=self.timeout)
-                
+                response = requests.get(
+                    url,
+                    headers={**douyin_headers, **headers},
+                    stream=True,
+                    timeout=self.timeout,
+                )
+
                 if response.status_code not in (200, 206):
                     raise Exception(f"HTTP {response.status_code}")
-                    
-                total_size = int(response.headers.get('content-length', 0)) + file_size
-                mode = 'ab' if file_size > 0 else 'wb'
-                
-                with self.progress:
-                    task = self.progress.add_task(f"[cyan]⬇️  {desc}", total=total_size)
-                    self.progress.update(task, completed=file_size)  # 更新断点续传的进度
-                    
-                    with open(filepath, mode) as f:
-                        for chunk in response.iter_content(chunk_size=self.chunk_size):
-                            if chunk:
-                                size = f.write(chunk)
-                                self.progress.update(task, advance=size)
-                                
+
+                total_size = int(response.headers.get("content-length", 0)) + file_size
+                mode = "ab" if file_size > 0 else "wb"
+
+                task = self.progress.add_task(f"[cyan]⬇️  {desc}", total=total_size)
+                if file_size:
+                    self.progress.update(task, completed=file_size)
+
+                with open(filepath, mode) as f:
+                    for chunk in response.iter_content(chunk_size=self.chunk_size):
+                        if chunk:
+                            size = f.write(chunk)
+                            self.progress.update(task, advance=size)
+
+                self.progress.remove_task(task)
                 return True
-                
+
             except Exception as e:
                 logger.warning(f"下载失败 (尝试 {attempt + 1}/{self.retry_times}): {str(e)}")
                 if attempt == self.retry_times - 1:
@@ -225,18 +366,18 @@ class Download(object):
 class DownloadManager:
     def __init__(self, max_workers=3):
         self.executor = ThreadPoolExecutor(max_workers=max_workers)
-    
+
     def download_with_resume(self, url, filepath, callback=None):
         # 检查是否存在部分下载的文件
         file_size = os.path.getsize(filepath) if os.path.exists(filepath) else 0
-        
-        headers = {'Range': f'bytes={file_size}-'}
-        
+
+        headers = {"Range": f"bytes={file_size}-"}
+
         response = requests.get(url, headers=headers, stream=True)
-        total_size = int(response.headers.get('content-length', 0))
-        
-        mode = 'ab' if file_size > 0 else 'wb'
-        
+        total_size = int(response.headers.get("content-length", 0))
+
+        mode = "ab" if file_size > 0 else "wb"
+
         with open(filepath, mode) as f:
             for chunk in response.iter_content(chunk_size=8192):
                 if chunk:

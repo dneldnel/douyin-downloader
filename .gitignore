@@ -162,3 +162,14 @@ cython_debug/
 config.yml
 Downloaded
 
+
+# AI media rewriter runtime artifacts
+ai_media_rewriter/.env
+ai_media_rewriter/.venv/
+ai_media_rewriter/runs/
+ai_media_rewriter/config.yml
+
+.DS_Store
+.learnings/
+#AGENTS.md
+asr/
