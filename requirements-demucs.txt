@@ -1,0 +1,25 @@
+# Demucs 依赖仅用于人声分离。
+#
+# 安装时必须跳过依赖解析，避免 demucs 的旧 torchaudio 约束降级当前 torch：
+#   ./venv/bin/python -m pip install --no-deps -r requirements-demucs.txt
+#
+# 已验证组合（2026-07-19）：
+#   torch==2.12.0 / torchaudio==2.11.0 / demucs==4.1.0a3
+#
+# `pip check` 会报告 demucs 要求 torchaudio<2.2。这是已知且接受的包元数据警告：
+# 当前 MP3 链路使用 FFmpeg 读取、Demucs 推理、lameenc 输出，真实分离和解码已通过。
+# 不要仅因该警告调整 torch/torchaudio；只有真实 Demucs smoke 失败才算运行问题。
+
+demucs @ git+https://github.com/adefossez/demucs.git
+einops
+julius>=0.2.3
+openunmix
+lameenc>=1.2
+dora-search
+diffq>=0.2.1
+cloudpickle
+retrying
+submitit
+treetable
+pyyaml
+tqdm

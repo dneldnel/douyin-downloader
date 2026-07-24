@@ -50,9 +50,17 @@ utils/logger.py           # rotating file logger → logs/douyin_downloader.log
 - **Config priority**: CLI args override YAML config when `--cmd True`.
 - **Link types**: user profile, single post (aweme), collection (mix), music, live.
 
+## Demucs compatibility
+
+- Demucs is optional and runs only when `--demucs` is explicitly enabled.
+- Install it with `./venv/bin/python -m pip install --no-deps -r requirements-demucs.txt`; do not let pip downgrade the main environment's `torch` or `torchaudio`.
+- The main venv intentionally uses `torch 2.12.0`, `torchaudio 2.11.0`, and `demucs 4.1.0a3`. Consequently, `pip check` reports `demucs 4.1.0a3 has requirement torchaudio<2.2,>=0.8, but you have torchaudio 2.11.0.`
+- This is an accepted dependency-metadata warning, not by itself a project defect. A real MP3 smoke has verified model loading, separation, vocal enhancement, MP3 output, and FFmpeg decoding in this environment.
+- Do not report or “fix” this warning by itself. Treat Demucs as broken only when an actual `audio_preprocess.py ... --force` run or output decode fails; then return that exact runtime error.
+
 ## Code quality
 
 - Formatter: `black .` (no config file needed)
-- Tests: `pytest` is in requirements but **no tests exist yet**.
+- Tests: run `pytest -q`.
 - Commit style: `.gitmessage` template uses conventional commits (`feat:`, `fix:`, etc.).
 - No CI/CD, no pre-commit hooks, no type checker configured.

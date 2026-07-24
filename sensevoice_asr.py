@@ -12,11 +12,7 @@ except ImportError as exc:
 
 
 DEFAULT_MODEL = Path("/Volumes/jd/models/SenseVoiceSmall")
-DEFAULT_HOTWORDS = (
-    "路透社 彭博社 金融时报 华尔街日报 高盛 摩根士丹利 惠誉 "
-    "房地产 房价 企稳 去化 库存高企 宏观经济 投资 销售额 "
-    "保障性住房 季度民调 一揽子 住房供给"
-)
+DEFAULT_HOTWORDS = ""
 
 
 def simplify_text(text: str) -> str:
@@ -54,8 +50,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--output", type=Path, help="输出文件；不填则打印到终端")
     parser.add_argument("--format", choices=("txt", "json"), default="txt")
-    parser.add_argument("--hotwords", default=DEFAULT_HOTWORDS, help="默认国际财经新闻热词")
+    parser.add_argument("--hotwords", default=DEFAULT_HOTWORDS, help="热词提示")
     parser.add_argument("--simplify", action="store_true", help="安装 OpenCC 后可转简体")
+    parser.add_argument(
+        "--preprocess-audio", action="store_true", help="先做 16k mono 预处理"
+    )
+    parser.add_argument("--demucs", action="store_true", help="预处理时启用 Demucs 人声分离")
     parser.add_argument("--check-model", action="store_true", help="只检查并加载模型")
     return parser.parse_args()
 
@@ -82,6 +82,10 @@ def main() -> None:
     audio = Path(args.audio).expanduser().resolve()
     if not audio.is_file():
         raise SystemExit(f"输入文件不存在：{audio}")
+    if args.preprocess_audio or args.demucs:
+        from audio_preprocess import preprocess_audio
+
+        audio = preprocess_audio(audio, use_demucs=args.demucs)
 
     result = model.generate(
         input=str(audio),

@@ -375,11 +375,19 @@ def main():
     )
 
     # 处理每个链接
+    failed_count = 0
     for link in configModel["link"]:
-        process_link(dy, dl, link)
+        if not process_link(dy, dl, link):
+            failed_count += 1
 
     # 计算耗时
     duration = time.time() - start
+    if failed_count:
+        douyin_logger.error(
+            f"\n[下载失败]:失败链接数: {failed_count}, 总耗时: {int(duration/60)}分钟{int(duration%60)}秒\n"
+        )
+        raise SystemExit(1)
+
     douyin_logger.info(f"\n[下载完成]:总耗时: {int(duration/60)}分钟{int(duration%60)}秒\n")
 
 
@@ -403,10 +411,13 @@ def process_link(dy, dl, link):
         handler = handlers.get(key_type)
         if handler:
             handler(dy, dl, key)
+            return True
         else:
             douyin_logger.warning(f"[  警告  ]:未知的链接类型: {key_type}")
+            return False
     except Exception as e:
         douyin_logger.error(f"处理链接时出错: {str(e)}")
+        return False
 
 
 def handle_user_download(dy, dl, key):

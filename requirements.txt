@@ -2,6 +2,9 @@
 requests==2.31.0          # HTTP 请求库
 pyyaml==6.0.1            # YAML 配置支持
 rich==13.7.0             # 终端美化
+faster-whisper>=1.1.0    # 本地 Whisper ASR
+jieba==0.42.1            # 中文分词
+scikit-learn==1.7.2      # TF-IDF 文本特征
 
 # Async support (optional)
 aiohttp>=3.8.0           # 异步 HTTP
@@ -22,4 +25,7 @@ black==23.11.0           # 代码格式化
 
 # 其他可能需要的包
 python-dateutil>=2.8.2
-requests-toolbelt>=1.0.0tqdm
+requests-toolbelt>=1.0.0
+tqdm
+
+mini-racer==0.14.1       # 单视频详情接口 a_bogus 签名

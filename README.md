@@ -58,6 +58,15 @@ python DouYinCommand.py
 python DouYinCommand.py -C True -l "抖音分享链接" -p "下载路径"
 ```
 
+**单个视频下载并转写为 TXT**
+```bash
+./venv/bin/python single_video_asr.py "抖音单视频分享链接"
+```
+
+默认读取 `config.yml` 中的 Cookie，使用本地 faster-whisper `large-turbo`
+模型，产物写入 `Downloaded/single/<aweme_id>/`。链接不是单视频、下载文件不完整、
+模型不可用或 ASR 结果为空时会直接报错退出。
+
 ## 使用交流群
 
 ![fuye](img/fuye.png)
@@ -150,4 +159,3 @@ python DouYinCommand.py -C True -l "链接1" -l "链接2" -p "./downloads"
 # License
 
 [MIT](https://opensource.org/licenses/MIT) 
-

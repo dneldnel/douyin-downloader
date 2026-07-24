@@ -11,15 +11,28 @@ except ImportError as exc:
     raise SystemExit("缺少依赖：请先安装 faster-whisper，例如 pip install faster-whisper") from exc
 
 
-DEFAULT_MODEL = Path("/Volumes/jd/models/faster-whisper-base")
+MODEL_ROOT = Path("/Volumes/jd/models")
+MODEL_PRESETS = {
+    "medium": MODEL_ROOT / "faster-whisper-medium",
+    "large-turbo": MODEL_ROOT / "deepdml--faster-whisper-large-v3-turbo-ct2",
+}
+DEFAULT_PRESET = "medium"
 REQUIRED_MODEL_FILES = ("config.json", "model.bin", "tokenizer.json")
-DEFAULT_ZH_PROMPT = (
-    "以下是国际大新闻社财经新闻的普通话音频转写，请使用简体中文。"
-    "内容可能涉及路透社、彭博社、金融时报、华尔街日报、高盛、摩根士丹利、"
-    "惠誉、房地产、房价、企稳、去化、库存高企、宏观经济、投资、销售额、"
-    "保障性住房等术语。请逐字转写，不要总结，不要改写，保留准确的机构名称、"
-    "财经术语和数字格式。"
-)
+DEFAULT_ZH_PROMPT = ""
+
+
+def resolve_model_dir(model_dir: Path) -> Path:
+    if (model_dir / "config.json").is_file():
+        return model_dir
+
+    ref_path = model_dir / "refs" / "main"
+    if ref_path.is_file():
+        revision = ref_path.read_text(encoding="utf-8").strip()
+        if not revision:
+            raise SystemExit(f"模型 refs/main 为空：{ref_path}")
+        return model_dir / "snapshots" / revision
+
+    return model_dir
 
 
 def check_model_dir(model_dir: Path) -> None:
@@ -110,7 +123,13 @@ def format_result(segments: list, info, output_format: str, simplify: bool) -> s
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="使用本地 faster-whisper 模型做 ASR。")
     parser.add_argument("audio", nargs="?", help="音频或视频文件路径")
-    parser.add_argument("--model", type=Path, default=DEFAULT_MODEL, help="本地模型目录")
+    parser.add_argument(
+        "--preset",
+        choices=tuple(MODEL_PRESETS),
+        default=DEFAULT_PRESET,
+        help="预设模型；--model 会覆盖它",
+    )
+    parser.add_argument("--model", type=Path, help="本地模型目录；可覆盖 --preset")
     parser.add_argument("--language", default=None, help="语言代码，例如 zh；不填则自动识别")
     parser.add_argument("--device", default="cpu", help="cpu / cuda / auto")
     parser.add_argument(
@@ -120,17 +139,22 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--vad-filter", action="store_true", help="过滤静音段")
     parser.add_argument("--word-timestamps", action="store_true", help="输出词级时间戳到 JSON")
     parser.add_argument("--initial-prompt", help="提示模型输出风格和术语，例如要求简体中文")
-    parser.add_argument("--hotwords", help="热词提示，例如：企稳 路透社 彭博社 房地产")
+    parser.add_argument("--hotwords", help="热词提示")
     parser.add_argument("--simplify", action="store_true", help="使用 OpenCC 将输出转为简体中文")
     parser.add_argument("--format", choices=("txt", "json", "srt"), default="txt")
     parser.add_argument("--output", type=Path, help="输出文件；不填则打印到终端")
+    parser.add_argument(
+        "--preprocess-audio", action="store_true", help="先做 16k mono 预处理"
+    )
+    parser.add_argument("--demucs", action="store_true", help="预处理时启用 Demucs 人声分离")
     parser.add_argument("--check-model", action="store_true", help="只检查并加载模型")
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
-    model_dir = args.model.expanduser().resolve()
+    model_dir = (args.model or MODEL_PRESETS[args.preset]).expanduser().resolve()
+    model_dir = resolve_model_dir(model_dir)
     check_model_dir(model_dir)
 
     model = WhisperModel(
@@ -150,6 +174,10 @@ def main() -> None:
     audio = Path(args.audio).expanduser().resolve()
     if not audio.is_file():
         raise SystemExit(f"输入文件不存在：{audio}")
+    if args.preprocess_audio or args.demucs:
+        from audio_preprocess import preprocess_audio
+
+        audio = preprocess_audio(audio, use_demucs=args.demucs)
 
     segments_iter, info = model.transcribe(
         str(audio),
