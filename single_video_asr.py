@@ -10,7 +10,8 @@ from urllib.parse import urlparse
 import requests
 import yaml
 
-from apiproxy.common.abogus import USER_AGENT, sign
+from apiproxy.common.abogus import USER_AGENT
+from apiproxy.common.websign import build_detail_url, has_uifid, parse_cookies
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_CONFIG = ROOT / "config.yml"
@@ -79,29 +80,23 @@ def resolve_aweme_id(link: str, headers: dict[str, str]) -> str:
 
 
 def fetch_aweme(aweme_id: str, headers: dict[str, str]) -> dict:
-    params = {
-        "aweme_id": aweme_id,
-        "device_platform": "webapp",
-        "aid": "6383",
-        "channel": "channel_pc_web",
-        "pc_client_type": "1",
-        "version_code": "170400",
-        "version_name": "17.4.0",
-        "cookie_enabled": "true",
-        "platform": "PC",
-        "downlink": "10",
-    }
-    cookies = dict(
-        pair.strip().split("=", 1)
-        for pair in headers["Cookie"].split(";")
-        if pair.strip()
+    cookies = parse_cookies(headers["Cookie"])
+    if not has_uifid(cookies):
+        raise RuntimeError(
+            "AWEME_DETAIL_UIFID_MISSING: Cookie 缺少 UIFID 或 UIFID_TEMP，请先登录抖音并重新导出 config.yml"
+        )
+    signed_url = build_detail_url(
+        aweme_id,
+        headers["Cookie"],
+        user_agent=headers.get("User-Agent", USER_AGENT),
+        require_uifid=True,
     )
-    if cookies.get("msToken"):
-        params["msToken"] = cookies["msToken"]
-    params["a_bogus"] = sign(params)
 
-    response = requests.get(DETAIL_URL, params=params, headers=headers, timeout=20)
-    response.raise_for_status()
+    response = requests.get(signed_url, headers=headers, timeout=20)
+    if not response.ok:
+        detail = response.text.strip().replace("\n", " ")[:160]
+        suffix = f", body={detail}" if detail else ""
+        raise RuntimeError(f"AWEME_DETAIL_HTTP_ERROR: HTTP={response.status_code}{suffix}")
     try:
         data = response.json()
     except requests.JSONDecodeError as exc:

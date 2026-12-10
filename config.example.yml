@@ -72,11 +72,12 @@ increase:
 
 # Cookie配置（二选一）
 cookies:            # 键值对形式
+  UIFID: xxxxxx
   msToken: xxxxxx
   ttwid: xxxxxx
   odin_tt: xxxxxx
 
-#cookie: "msToken=xxxxxx; ttwid=xxxxxx;"  # 字符串形式
+#cookie: "UIFID=xxxxxx; msToken=xxxxxx; ttwid=xxxxxx;"  # 字符串形式
 
 # 时间范围过滤（可选）
 start_time: "2023-01-01"  # 开始时间，格式：YYYY-MM-DD

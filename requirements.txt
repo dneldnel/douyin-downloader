@@ -28,4 +28,4 @@ python-dateutil>=2.8.2
 requests-toolbelt>=1.0.0
 tqdm
 
-mini-racer==0.14.1       # 单视频详情接口 a_bogus 签名
+mini-racer==0.14.1       # a_bogus 与 webSign 签名

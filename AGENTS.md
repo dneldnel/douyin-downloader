@@ -35,6 +35,8 @@ apiproxy/
     douyinapi.py          # DouyinApi — legacy/low-level API wrapper
   common/
     utils.py              # X-Bogus signature generation, ttwid fetch, filename sanitization
+    abogus.py             # a_bogus signature generation (via py_mini_racer + a_bogus.js)
+    websign.py            # Argus webSign signature (uifid/timestamp/x-secsdk-web-signature)
     config.py             # TypedDict config class (appears unused by main code)
   tiktok/                 # empty stub
 utils/logger.py           # rotating file logger → logs/douyin_downloader.log
@@ -42,7 +44,7 @@ utils/logger.py           # rotating file logger → logs/douyin_downloader.log
 
 ## Key details
 
-- **X-Bogus**: reverse-engineered anti-bot signature in `apiproxy/common/utils.py`. The `getXbogus()` function must be called before most API requests or they will fail.
+- **X-Bogus / a_bogus / webSign**: reverse-engineered anti-bot signatures in `apiproxy/common/utils.py`, `apiproxy/common/abogus.py`, and `apiproxy/common/websign.py`. Protected web endpoints (`aweme/detail`, `aweme/post`, `aweme/favorite`, `mix/aweme`, `mix/list`, `user/profile/other`) also require `UIFID` (or `UIFID_TEMP`) in cookies so `webSignUrl` can append `uifid`, `timestamp`, and `x-secsdk-web-signature`.
 - **Database**: `data.db` (gitignored). Used for incremental download tracking. Set `database: false` to skip. Tables: `t_user_post`, `t_user_like`, `t_mix`, `t_music`.
 - **aiohttp** is optional — async downloads only work if installed (`pip install aiohttp`).
 - **Rich** is used for terminal progress bars during paginated API fetches and downloads.

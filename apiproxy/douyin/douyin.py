@@ -26,6 +26,13 @@ from apiproxy.douyin.urls import Urls
 from apiproxy.douyin.result import Result
 from apiproxy.douyin.database import DataBase
 from apiproxy.common import utils
+from apiproxy.common.abogus import USER_AGENT as DETAIL_USER_AGENT
+from apiproxy.common.websign import (
+    ArgusSecurityError,
+    build_detail_url,
+    raise_for_argus_block,
+    sign_url_if_available,
+)
 from utils import logger
 
 # 创建全局console实例
@@ -42,6 +49,13 @@ class Douyin(object):
         # 用于设置重复请求某个接口的最大时间
         self.timeout = 10
         self.console = Console()  # 也可以在实例中创建console
+
+    def _sign_web_url(self, url: str) -> str:
+        return sign_url_if_available(
+            url,
+            douyin_headers.get("Cookie", ""),
+            user_agent=douyin_headers.get("User-Agent", DETAIL_USER_AGENT),
+        )
 
     # 从分享链接中提取网址
     def getShareLink(self, string):
@@ -145,14 +159,24 @@ class Douyin(object):
                     try:
                         # 单作品接口返回 'aweme_detail'
                         # 主页作品接口返回 'aweme_list'->['aweme_detail']
-                        jx_url = self.urls.POST_DETAIL + utils.getXbogus(
-                            f"aweme_id={aweme_id}&device_platform=webapp&aid=6383"
+                        jx_url = build_detail_url(
+                            aweme_id,
+                            douyin_headers.get("Cookie", ""),
+                            user_agent=DETAIL_USER_AGENT,
+                            require_uifid=False,
                         )
+                        detail_headers = {
+                            **douyin_headers,
+                            "User-Agent": DETAIL_USER_AGENT,
+                        }
 
-                        raw = requests.get(url=jx_url, headers=douyin_headers).text
-                        datadict = json.loads(raw)
+                        res = requests.get(url=jx_url, headers=detail_headers)
+                        raise_for_argus_block(res)
+                        datadict = json.loads(res.text)
                         if datadict is not None and datadict["status_code"] == 0:
                             break
+                    except ArgusSecurityError:
+                        raise
                     except Exception as e:
                         end = time.time()  # 结束时间
                         if end - start > self.timeout:
@@ -260,7 +284,9 @@ class Douyin(object):
                         return None
 
                     # 发送请求
+                    url = self._sign_web_url(url)
                     res = requests.get(url=url, headers=douyin_headers)
+                    raise_for_argus_block(res)
                     datadict = json.loads(res.text)
 
                     # 处理返回数据
@@ -519,8 +545,10 @@ class Douyin(object):
                     url = self.urls.USER_MIX + utils.getXbogus(
                         f"mix_id={mix_id}&cursor={cursor}&count={count}&device_platform=webapp&aid=6383"
                     )
+                    url = self._sign_web_url(url)
 
                     res = requests.get(url=url, headers=douyin_headers)
+                    raise_for_argus_block(res)
                     datadict = json.loads(res.text)
 
                     if not datadict:
@@ -610,8 +638,10 @@ class Douyin(object):
                     url = self.urls.USER_MIX_LIST + utils.getXbogus(
                         f"sec_user_id={sec_uid}&count={count}&cursor={cursor}&device_platform=webapp&aid=6383"
                     )
+                    url = self._sign_web_url(url)
 
                     res = requests.get(url=url, headers=douyin_headers)
+                    raise_for_argus_block(res)
                     datadict = json.loads(res.text)
                     print(
                         "[  提示  ]:本次请求返回 " + str(len(datadict["mix_infos"])) + " 条数据\r"
@@ -619,6 +649,8 @@ class Douyin(object):
 
                     if datadict is not None and datadict["status_code"] == 0:
                         break
+                except ArgusSecurityError:
+                    raise
                 except Exception as e:
                     end = time.time()  # 结束时间
                     if end - start > self.timeout:
@@ -779,12 +811,16 @@ class Douyin(object):
                 url = self.urls.USER_DETAIL + utils.getXbogus(
                     f"sec_user_id={sec_uid}&device_platform=webapp&aid=6383"
                 )
+                url = self._sign_web_url(url)
 
                 res = requests.get(url=url, headers=douyin_headers)
+                raise_for_argus_block(res)
                 datadict = json.loads(res.text)
 
                 if datadict is not None and datadict["status_code"] == 0:
                     return datadict
+            except ArgusSecurityError:
+                raise
             except Exception as e:
                 end = time.time()  # 结束时间
                 if end - start > self.timeout:

@@ -1,8 +1,10 @@
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
-from single_video_asr import load_cookie, require_nonempty_file, resolve_aweme_id
+import single_video_asr
+from single_video_asr import fetch_aweme, load_cookie, require_nonempty_file, resolve_aweme_id
 
 
 def test_load_cookie_from_mapping(tmp_path: Path) -> None:
@@ -31,3 +33,21 @@ def test_require_nonempty_file(tmp_path: Path) -> None:
     output.write_text("", encoding="utf-8")
     with pytest.raises(RuntimeError, match="OUTPUT_MISSING"):
         require_nonempty_file(output, "OUTPUT_MISSING")
+
+
+def test_fetch_aweme_requires_uifid() -> None:
+    headers = single_video_asr.request_headers("ttwid=abc")
+    with pytest.raises(RuntimeError, match="AWEME_DETAIL_UIFID_MISSING"):
+        fetch_aweme("123", headers)
+
+
+def test_fetch_aweme_reports_argus_http_403(monkeypatch) -> None:
+    headers = single_video_asr.request_headers("UIFID=test_uifid")
+    fake_resp = mock.Mock(
+        ok=False,
+        status_code=403,
+        text="Blocked by ArgusSecurityPlugin Sign Invalid",
+    )
+    monkeypatch.setattr(single_video_asr.requests, "get", lambda *a, **kw: fake_resp)
+    with pytest.raises(RuntimeError, match="AWEME_DETAIL_HTTP_ERROR.*403.*ArgusSecurityPlugin"):
+        fetch_aweme("123", headers)
